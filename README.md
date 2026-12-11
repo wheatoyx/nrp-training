@@ -2,10 +2,12 @@
 
 This contains the project folder for the reinforcement learning (RL) and the nodes used to support the training. Below contains the progress and TODO
 
-**Reinforcment Learning**
+## **Reinforcment Learning**
+
 The model used for local obstacle avoidance is trained using TD3 which uses actor-critic models. The model is trained over a variety of worlds which involves a "forward" path
 
-**Planner**
+## **Planner**
+
 To be done
 
 TODO:
