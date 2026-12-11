@@ -44,15 +44,12 @@ string generate_wall(pair<double, double> start_coord, pair<double, double> end_
 	double x = (start_coord.first + end_coord.first) / 2.0;
 	double y = (start_coord.second + end_coord.second) / 2.0;
 	
-	double size_x = abs(end_coord.first - start_coord.first) + t;
-    double size_y = abs(end_coord.second - start_coord.second) + t;
-    
-    if (size_x >= size_y) {
-		size_x = size_x - t; // to reconnect walls if different thickness then width of grid
-	}
-	else {
-		size_y = size_y - t;
-	}
+	double dx = abs(end_coord.first - start_coord.first);
+	double dy = abs(end_coord.second - start_coord.second);
+
+	// Keep thickness t for single-cell walls (prevents zero-size degenerate boxes in Gazebo)
+	double size_x = (dx == 0.0 && dy == 0.0) ? t : (dx >= dy ? dx : t);
+	double size_y = (dx == 0.0 && dy == 0.0) ? t : (dx >= dy ? t : dy);
 	string wall_desc =
 		"        <visual name='visual_" + to_string(wall_num) + "'>\n"
 		"          <pose>" + to_string(x) + " " + to_string(y) + " " + to_string(h / 2.0) + " 0 0 0</pose>\n"

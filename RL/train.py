@@ -1,46 +1,33 @@
+import random
 import time
-from pathlib import Path
 
 import numpy as np
 import torch
 import rclpy
 from rclpy.node import Node
 from rclpy.parameter import Parameter
-from geometry_msgs.msg import Twist, PoseStamped
+from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import LaserScan
-from std_msgs.msg import Float32, Bool, Float32MultiArray
+from std_msgs.msg import Bool, Float32MultiArray
+from gazebo_msgs.msg import ModelStates
+from gazebo_msgs.srv import SetEntityState
 from rl_interfaces.srv import RewardStep
 from controller_manager_msgs.srv import ListControllers
 
 import gazebo_control as gaz
 import model_structure
-import re
+import rl_utils as cfg
 
-# ------------------------- config  --------------------------------------
-WORLD_FOLDER = Path('/home/matt/training_ws_second/RL/training_worlds/')
-GOALS_FILE = WORLD_FOLDER / 'goals.txt'   # copy goals.txt in here alongside the .sdf files
-CHECKPOINT_PATH = Path("td3_checkpoint.pt")
-
-N_SECTORS    = 16                    # lidar sectors        # (channels, H, W) fed to the CNN
-STATE_DIM    = 5 + N_SECTORS         # [v, w, sin(err), cos(err), goal_dist] + lidar
-MAX_ACTION   = np.array([0.5, 1.0])  # m/s, rad/s
-MAX_GOAL_DIST = 10.0                 # metres, used to normalise goal distance
-
-STEP_DT      = 0.1                   # seconds per control step
-EP_TIME      = 30.0                 # episode cutoff in seconds
-WARMUP_STEPS = 2000                  # random actions before using the policy
-NOISE_STD    = 0.2                   # exploration noise (normalised scale)
-BUFFER_SIZE  = 50_000
-N_PASSES     = 10                    # times to loop over all worlds
-
-TOPIC_ODOM, TOPIC_SCAN= '/diff_drive_base_controller/odom', '/scan'
-TOPIC_REWARD, TOPIC_DONE, TOPIC_CMD ='/rl/reward', '/rl/done', '/diff_drive_base_controller/cmd_vel_unstamped'
-# -----------------------------------------------------------------------
-
-
-def wrap_angle(a):
-    return (a + np.pi) % (2 * np.pi) - np.pi
+# ------------------------- training config ------------------------------
+WARMUP_STEPS = 2000          # random actions before using policy
+MIN_BUFFER_TO_TRAIN = 1000   # avoids overfitting right after resuming from checkpoint
+NOISE_STD = 0.2              # exploration noise (normalised scale)
+BUFFER_SIZE = 100_000
+N_PASSES = 10                # full passes over all worlds
+EPISODES_PER_WORLD = 20      # reuse one Gazebo launch across multiple episodes
+SPAWN_YAW_JITTER = 0.15      # rad; small heading randomisation for generalisation
+# ------------------------------------------------------------------------
 
 
 class RLNode(Node):
@@ -48,216 +35,155 @@ class RLNode(Node):
         super().__init__('rl_node', parameter_overrides=[
             Parameter('use_sim_time', Parameter.Type.BOOL, True)])
         self.reset_cache()
-        self.create_subscription(Odometry, TOPIC_ODOM, lambda m: setattr(self, 'odom', m), 10)
-        self.create_subscription(LaserScan, TOPIC_SCAN, lambda m: setattr(self, 'scan', m), 10)
-        self.cmd_pub = self.create_publisher(Twist, TOPIC_CMD, 10)
+        self.create_subscription(Odometry, cfg.TOPIC_ODOM, lambda m: setattr(self, 'odom', m), 10)
+        self.create_subscription(LaserScan, cfg.TOPIC_SCAN, lambda m: setattr(self, 'scan', m), 10)
+        self.create_subscription(ModelStates, cfg.TOPIC_MODEL_STATES, self.on_model_states, 10)
 
-        self.goal_x = None
-        self.goal_y = None
+        self.cmd_pub = self.create_publisher(Twist, cfg.TOPIC_CMD, 10)
+        self.goal_pub = self.create_publisher(Float32MultiArray, '/rl/goal', 10)
+        self.reset_pub = self.create_publisher(Bool, '/rl/reset', 10)
 
-        self.goal_publisher = self.create_publisher(
-            Float32MultiArray,
-            '/rl/goal',
-            10
-        )
-    
-        self.reset_publisher = self.create_publisher(
-            Bool,
-            '/rl/reset',
-            10
-        )
+        self.reward_client = self.create_client(RewardStep, '/rl/get_reward')
+        self.set_state_client = self.create_client(SetEntityState, '/gazebo/set_entity_state')
 
-        self.reward_client = self.create_client(
-            RewardStep,
-            '/rl/get_reward'
-        )
-        
-    def get_reward(self):
-
-        # Wait for service
-        if not self.reward_client.wait_for_service(
-            timeout_sec=2.0
-        ):
-            self.get_logger().error(
-                'Reward service unavailable!'
-            )
-            return None
-
-        request = RewardStep.Request()
-
-        future = self.reward_client.call_async(request)
-
-        rclpy.spin_until_future_complete(
-            self,
-            future,
-            timeout_sec=2.0
-        )
-
-        if not future.done():
-            self.get_logger().error(
-                'Reward service timed out!'
-            )
-            return None
-
-        result = future.result()
-
-        if result is None or not result.valid:
-            return None
-
-        return result
+    def on_model_states(self, msg):
+        # Use Gazebo ground-truth pose so training matches reward_system and survives teleport resets
+        if cfg.ROBOT_NAME in msg.name:
+            self.model_pose = msg.pose[msg.name.index(cfg.ROBOT_NAME)]
 
     def reset_cache(self):
-        """Clear everything so stale data from the previous world is never used."""
-        self.reward, self.done = 0.0, False
-        self.odom = self.scan = self.goal_x = self.goal_y = None
+        self.odom = self.scan = self.model_pose = None
+        self.goal_x = self.goal_y = None
 
     def set_goal(self, x, y):
-        self.goal_x = float(x)
-        self.goal_y = float(y)
-
+        self.goal_x, self.goal_y = float(x), float(y)
         msg = Float32MultiArray()
         msg.data = [self.goal_x, self.goal_y]
-        self.goal_publisher.publish(msg)
+        self.goal_pub.publish(msg)
 
     def reset_reward(self):
         msg = Bool()
         msg.data = True
-        self.reset_publisher.publish(msg)
+        self.reset_pub.publish(msg)
 
-    def on_reward(self, msg):
-        self.reward = msg.data
+    def get_reward(self):
+        if not self.reward_client.wait_for_service(timeout_sec=2.0):
+            return None
+        future = self.reward_client.call_async(RewardStep.Request())
+        rclpy.spin_until_future_complete(self, future, timeout_sec=2.0)
+        if not future.done() or future.exception() is not None:
+            return None
+        result = future.result()
+        return result if (result is not None and result.valid) else None
 
-    def on_done(self, msg):
-        if msg.data:                       # sticky: stays True until reset_cache()
-            self.done = True
+    def reset_robot_pose(self, yaw=0.0):
+        """Stop wheels, then teleport robot back to origin without restarting Gazebo."""
+        self.stop_robot()
+        self.sim_sleep(0.25)  # let diff_drive velocity ramp reach zero before teleporting
+        if not self.set_state_client.wait_for_service(timeout_sec=2.0):
+            return False
+
+        req = SetEntityState.Request()
+        req.state.name = cfg.ROBOT_NAME
+        req.state.pose.position.z = 0.02
+        req.state.pose.orientation.z = float(np.sin(yaw / 2.0))
+        req.state.pose.orientation.w = float(np.cos(yaw / 2.0))
+        req.state.reference_frame = 'world'
+
+        future = self.set_state_client.call_async(req)
+        rclpy.spin_until_future_complete(self, future, timeout_sec=2.0)
+        if not future.done() or future.result() is None or not future.result().success:
+            return False
+
+        # Drop stale pre-reset readings and wait for fresh sensors at the origin
+        self.model_pose = self.scan = None
+        self.sim_sleep(0.15)
+        start = time.monotonic()
+        while not self.ready() and time.monotonic() - start < 5.0:
+            rclpy.spin_once(self, timeout_sec=0.05)
+        return self.ready()
 
     def ready(self):
-        return (
-            self.odom is not None
-            and self.scan is not None
-            and self.goal_x is not None
-        )
+        return None not in (self.odom, self.scan, self.model_pose)
 
     def now(self):
         return self.get_clock().now().nanoseconds / 1e9
 
-    def sim_sleep(self, dt):
-        t0 = self.now()
-        while self.now() - t0 < dt:
+    def sim_sleep(self, dt, wall_timeout=15.0):
+        t0, wall_t0 = self.now(), time.monotonic()
+        while True:
+            now = self.now()
+            if now < t0:  # handle /clock resetting backward when a new Gazebo world starts
+                t0 = now
+            if now - t0 >= dt:
+                break
             rclpy.spin_once(self, timeout_sec=0.01)
+            if time.monotonic() - wall_t0 > wall_timeout:
+                raise RuntimeError("Simulation clock stalled during sim_sleep")
 
-    def send_action(self, a):
+    def send_action(self, action):
+        v, w = cfg.scale_action(action)
         t = Twist()
-        t.linear.x = float(a[0] * MAX_ACTION[0])     # scale to real units ONLY here
-        t.angular.z = float(a[1] * MAX_ACTION[1])
+        t.linear.x = v
+        t.angular.z = w
         self.cmd_pub.publish(t)
 
+    def stop_robot(self):
+        # Publish literal zero twist (safe even when action[0]=0 maps to non-zero forward speed)
+        self.cmd_pub.publish(Twist())
+
     def get_observation(self):
-        # --- odometry: velocities and yaw ---
-        o = self.odom
-        v = o.twist.twist.linear.x / MAX_ACTION[0]
-        w = o.twist.twist.angular.z / MAX_ACTION[1]
-        q = o.pose.pose.orientation
-        yaw = np.arctan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
-
-        # goal: heading error + distance
-        dx = self.goal_x - o.pose.pose.position.x
-        dy = self.goal_y - o.pose.pose.position.y
-        err = wrap_angle(np.arctan2(dy, dx) - yaw)
-        dist = min(np.hypot(dx, dy) / MAX_GOAL_DIST, 1.0)
-
-        # lidar: min range per sector, normalised to [0, 1]
-        s = self.scan
-        r = np.array(s.ranges, dtype=np.float32)
-        r[~np.isfinite(r)] = s.range_max
-        r = np.clip(r, 0.0, s.range_max)
-        lidar = np.array([c.min() for c in np.array_split(r, N_SECTORS)]) / s.range_max
-
-        state = np.concatenate([[v, w, np.sin(err), np.cos(err), dist], lidar]).astype(np.float32)
-
-        return state
-
-def load_goals(path):
-    """goals.txt lines: 'world_num goal_x goal_y' -> {world_num: (x, y)}"""
-    goals = {}
-    with open(path) as fh:
-        for line in fh:
-            parts = line.split()
-            if len(parts) != 3:
-                continue
-            goals[int(parts[0])] = (float(parts[1]), float(parts[2]))  # later lines win
-    return goals
-
-
-def world_number(world_path):
-    m = re.match(r'WORLD(\d+)_', world_path.name)
-    return int(m.group(1)) if m else None
+        return cfg.build_observation(
+            self.model_pose, self.odom.twist.twist, self.scan, self.goal_x, self.goal_y
+        )
 
 
 def wait_for_controllers(node, timeout=60.0):
-    required = {
-        'joint_state_broadcaster',
-        'diff_drive_base_controller'
-    }
-
-    client = node.create_client(
-        ListControllers,
-        '/controller_manager/list_controllers'
-    )
-
-    print("Waiting for controller manager...")
-
+    required = {'joint_state_broadcaster', 'diff_drive_base_controller'}
+    client = node.create_client(ListControllers, '/controller_manager/list_controllers')
     start = time.monotonic()
-
     while time.monotonic() - start < timeout:
-
         if not client.service_is_ready():
             client.wait_for_service(timeout_sec=1.0)
             continue
-
         future = client.call_async(ListControllers.Request())
-
-        rclpy.spin_until_future_complete(
-            node, future, timeout_sec=2.0
-        )
-
+        rclpy.spin_until_future_complete(node, future, timeout_sec=2.0)
         if future.done() and future.exception() is None:
-            response = future.result()
-
-            states = {
-                c.name: c.state
-                for c in response.controller
-            }
-
-            if all(states.get(name) == 'active'
-                   for name in required):
-
-                print("All required controllers are ACTIVE!")
+            states = {c.name: c.state for c in future.result().controller}
+            if all(states.get(name) == 'active' for name in required):
                 node.destroy_client(client)
                 return
-
-            print("Controller states:", states)
-
         time.sleep(0.5)
-
     node.destroy_client(client)
+    raise RuntimeError("Controllers failed to become active within timeout")
 
-    raise RuntimeError(
-        "Controllers failed to become active within timeout"
-    )
 
-def wait_for_reward_service(node, timeout=30.0):
-    start = time.monotonic()
+_NET_KEYS = ('actor', 'critic1', 'critic2', 'target_actor', 'target_critic1', 'target_critic2')
+_OPT_KEYS = ('actor_optimizer', 'critic_optimizer')
 
-    while time.monotonic() - start < timeout:
-        if node.reward_client.service_is_ready():
-            print("Reward service available!")
-            return
 
-        rclpy.spin_once(node, timeout_sec=0.05)
+def save_checkpoint(agent, total_steps):
+    ckpt = {k: getattr(agent, k).state_dict() for k in _NET_KEYS + _OPT_KEYS}
+    ckpt.update(total_steps=total_steps, total_it=agent.total_it)
+    torch.save(ckpt, cfg.CHECKPOINT_PATH)
 
-    raise RuntimeError("Reward service failed to start")
-    
+
+def load_checkpoint(agent, device):
+    if not cfg.CHECKPOINT_PATH.exists():
+        print("No checkpoint found. Starting fresh training.")
+        return 0
+    ckpt = torch.load(cfg.CHECKPOINT_PATH, map_location=device, weights_only=True)
+    for k in _NET_KEYS:
+        getattr(agent, k).load_state_dict(ckpt[k])
+    for k in _OPT_KEYS:
+        if k in ckpt:
+            getattr(agent, k).load_state_dict(ckpt[k])
+    agent.total_it = ckpt.get("total_it", 0)
+    total_steps = ckpt.get("total_steps", 0)
+    print(f"Loaded checkpoint, resuming from step {total_steps}")
+    return total_steps
+
+
 def main():
     if int(input("Start training? (1/0): ")) == 0:
         return
@@ -265,145 +191,116 @@ def main():
     rclpy.init()
     node = RLNode()
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    print(device)
-    agent = model_structure.TD3(STATE_DIM, 128, device=device)
-    buffer = model_structure.ReplayBuffer(STATE_DIM, 2, BUFFER_SIZE)
-    total_steps = 0
-    
-    if CHECKPOINT_PATH.exists():
-        checkpoint = torch.load(
-            CHECKPOINT_PATH,
-            map_location=device,
-            weights_only=True
-        )
+    print(f"Device: {device}")
 
-        agent.actor.load_state_dict(checkpoint["actor"])
-        agent.critic1.load_state_dict(checkpoint["critic1"])
-        agent.critic2.load_state_dict(checkpoint["critic2"])
+    agent = model_structure.TD3(cfg.STATE_DIM, 128, device=device)
+    buffer = model_structure.ReplayBuffer(cfg.STATE_DIM, 2, BUFFER_SIZE)
+    total_steps = load_checkpoint(agent, device)
 
-        agent.target_actor.load_state_dict(checkpoint["target_actor"])
-        agent.target_critic1.load_state_dict(checkpoint["target_critic1"])
-        agent.target_critic2.load_state_dict(checkpoint["target_critic2"])
+    goals = cfg.load_goals(cfg.GOALS_FILE)
+    worlds = sorted(w for w in cfg.WORLD_FOLDER.glob('*.sdf') if cfg.world_number(w) in goals)
+    print(f"Found {len(worlds)} worlds with goals.")
 
-        print("Loaded existing TD3 checkpoint!")
-        total_steps = checkpoint.get("total_steps", 0)
-        print(f"Resuming from step {total_steps}")
-    else:
-        print("No checkpoint found. Starting fresh training.")
-        total_steps = 0
-
-    goals = load_goals(GOALS_FILE)
-    worlds = sorted(w for w in WORLD_FOLDER.glob('*.sdf') if world_number(w) in goals)
-    print(f"{len(worlds)} worlds with goals found")
     try:
-        for _ in range(N_PASSES):
+        for pass_idx in range(N_PASSES):
+            random.shuffle(worlds)  # shuffle worlds each pass to reduce sequential bias
             for world in worlds:
-                goal_x, goal_y = goals[world_number(world)]
-                node.reset_cache() # before launching so that old data is dropped
-                proc = gaz.open_world(str(world))
+                goal_x, goal_y = goals[cfg.world_number(world)]
+                node.reset_cache()
+                proc = gaz.open_world(str(world), gui=False, use_slam=False)
 
-                print("Gazebo launched. Waiting for controllers...")
-
-                wait_for_controllers(node, timeout=60.0)
-
-                print("Waiting for robot sensors...")
-
-                sensor_start = time.monotonic()
-                node.set_goal(goal_x, goal_y)  
-                while not node.ready():
-                    rclpy.spin_once(node, timeout_sec=0.1)
-
-                    if time.monotonic() - sensor_start > 30:
-                        gaz.close_world(proc)
-                        raise RuntimeError("Robot sensors failed to initialise")
-
-                wait_for_reward_service(node)
-                
-                print("Simulation is READY. Starting training!")  
-                print(f"Goal_x is: {goal_x} and goal_y is {goal_y}")   
-                node.set_goal(goal_x, goal_y) 
-                node.reset_reward()
-                
                 try:
-                    while not node.ready():        # wait for every sensor to publish
-                    
+                    wait_for_controllers(node, timeout=60.0)
+                    if not node.reward_client.wait_for_service(timeout_sec=30.0):
+                        raise RuntimeError("Reward service failed to start")
+
+                    sensor_start = time.monotonic()
+                    while not node.ready():
                         rclpy.spin_once(node, timeout_sec=0.1)
-                    node.done, node.reward = False, 0.0
+                        if time.monotonic() - sensor_start > 30.0:
+                            raise RuntimeError("Robot sensors failed to initialise")
 
-                    ep_start, ep_return, ep_steps = node.now(), 0.0, 0
-                    node.set_goal(goal_x, goal_y) 
-                    state = node.get_observation()
-                    
-                    print("Waiting for reward service to initialise...")
-                    result = None
-                    start = time.monotonic()
-                    while result is None:
-                        result = node.get_reward()
-                        if result is None:
-                            if time.monotonic() - start > 30:
-                                raise RuntimeError("Reward service failed to initialise")
-                        time.sleep(0.5)
-                    print("Reward service is responding!")
-                    past_reward = result.reward
+                    for ep in range(EPISODES_PER_WORLD):
+                        if ep > 0:
+                            yaw = random.uniform(-SPAWN_YAW_JITTER, SPAWN_YAW_JITTER)
+                            if not node.reset_robot_pose(yaw=yaw):
+                                print("SetEntityState unavailable; falling back to 1 episode/launch.")
+                                break
 
-                    while True:
-                        # 1. choose action (normalised, [-1, 1])
-                        if total_steps < WARMUP_STEPS:
-                            action = np.random.uniform(-1, 1, size=2).astype(np.float32)
-                        else:
-                            action = agent.select_action(state, NOISE_STD)
-			
-                        # 2. act, then let the sim run one control step
-                        node.send_action(action)
-                        node.sim_sleep(STEP_DT)
+                        node.set_goal(goal_x, goal_y)
+                        node.reset_reward()
 
-                        # 3. observe the result
-                        result = node.get_reward()
-                        if result is None:
-                            raise RuntimeError(
-                                "Failed to obtain reward from service"
-                            )
-                        curr_reward = result.reward
-                        net_reward = curr_reward - past_reward
-                        past_reward = curr_reward
-                        next_state = node.get_observation()
-                        terminated = result.done                      # collision / goal reached
-                        timed_out = (node.now() - ep_start) > EP_TIME
+                        # Wait >1 LiDAR period (0.1s) for fresh non-terminal reward baseline
+                        result = None
+                        t_wait = time.monotonic()
+                        while result is None or result.done:
+                            node.set_goal(goal_x, goal_y)
+                            if result is not None and result.done:
+                                node.reset_reward()
+                            node.sim_sleep(0.15)
+                            result = node.get_reward()
+                            if time.monotonic() - t_wait > 15.0:
+                                raise RuntimeError("Reward service failed to reset")
 
-                        # 4. store + learn (only `terminated` counts as done, never a timeout)
-                        buffer.add(state, action, next_state, 
-                                   net_reward, float(terminated))
-                        info = agent.train(buffer)
-                        if info and total_steps % 200 == 0:
-                            print(f"step {total_steps}: critic={info['critic_loss']:.4f} "
-                                  f"actor={info.get('actor_loss')}")
+                        past_reward = result.reward
+                        ep_start, ep_return, ep_steps = node.now(), 0.0, 0
+                        state = node.get_observation()
+                        net_reward, terminated, timed_out = 0.0, False, False
 
-                        state = next_state
-                        ep_return += net_reward
-                        ep_steps += 1
-                        total_steps += 1
-                        if terminated or timed_out:
-                            break
+                        while True:
+                            if total_steps < WARMUP_STEPS:
+                                action = np.random.uniform(-1.0, 1.0, size=2).astype(np.float32)
+                            else:
+                                action = agent.select_action(state, NOISE_STD)
 
-                    print(f"{world.name}: return={ep_return:.1f}, steps={ep_steps}, "
-                          f"total={total_steps}, terminated={terminated}")
+                            node.send_action(action)
+                            node.sim_sleep(cfg.STEP_DT)
+
+                            result = node.get_reward()
+                            if result is None:
+                                raise RuntimeError("Failed to obtain reward from service")
+
+                            net_reward = result.reward - past_reward
+                            past_reward = result.reward
+                            next_state = node.get_observation()
+                            terminated = result.done
+                            timed_out = (node.now() - ep_start) >= cfg.EP_TIME
+
+                            # Only mark true terminal states (goal/collision) as done, not timeouts
+                            buffer.add(state, action, next_state, net_reward, float(terminated))
+
+                            # Delay updates until warmup finishes and buffer has enough samples
+                            if total_steps >= WARMUP_STEPS and len(buffer) >= MIN_BUFFER_TO_TRAIN:
+                                info = agent.train(buffer)
+                                # Log on even total_it so actor_loss (updated every policy_delay=2) is present
+                                if info and 'actor_loss' in info and agent.total_it % 200 == 0:
+                                    print(f"step {total_steps}: critic={info['critic_loss']:.4f} "
+                                          f"actor={info['actor_loss']:.4f}")
+
+                            state = next_state
+                            ep_return += net_reward
+                            ep_steps += 1
+                            total_steps += 1
+                            if terminated or timed_out:
+                                break
+
+                        node.stop_robot()
+                        dist_left = np.hypot(goal_x - node.model_pose.position.x,
+                                             goal_y - node.model_pose.position.y)
+                        reached = dist_left <= cfg.GOAL_RADIUS or (terminated and net_reward >= 50.0)
+                        outcome = "GOAL" if reached else ("TIMEOUT" if timed_out else "COLLISION")
+                        print(f"[pass {pass_idx+1}] {world.name} ep {ep+1}/{EPISODES_PER_WORLD}: "
+                              f"{outcome} | ret={ep_return:.1f} | steps={ep_steps} | total={total_steps}")
                 finally:
-                    node.send_action(np.zeros(2))
-                    gaz.close_world(proc)          # always shut Gazebo down
+                    node.stop_robot()
+                    gaz.close_world(proc)
 
-                torch.save({
-                    "actor": agent.actor.state_dict(),
-                    "critic1": agent.critic1.state_dict(),
-                    "critic2": agent.critic2.state_dict(),
-                    "target_actor": agent.target_actor.state_dict(),
-                    "target_critic1": agent.target_critic1.state_dict(),
-                    "target_critic2": agent.target_critic2.state_dict(),
-                    "total_steps": total_steps
-                }, "td3_checkpoint.pt")
-        print("Full Run Completed. Congratulations!")
+                save_checkpoint(agent, total_steps)
+        print("Full Run Completed!")
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == "__main__":
