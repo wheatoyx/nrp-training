@@ -3,11 +3,11 @@ from launch.actions import DeclareLaunchArgument
 from launch.actions import IncludeLaunchDescription
 from launch.actions import ExecuteProcess
 from launch.actions import RegisterEventHandler
+from launch.conditions import IfCondition
 from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
-from launch.actions import ExecuteProcess
 from launch_ros.substitutions import FindPackageShare
 
 
@@ -27,6 +27,13 @@ def generate_launch_description():
         default_value='true',
         description='Whether to launch Gazebo GUI'
     )
+
+    # Disable slam_toolbox during RL training to save CPU and startup time
+    use_slam_arg = DeclareLaunchArgument(
+        'use_slam',
+        default_value='false',
+        description='Whether to launch slam_toolbox'
+    )
     
     gazebo_launch = IncludeLaunchDescription(
         PathJoinSubstitution([FindPackageShare('moving_bot'), 'launch', 'gazebo_launch.py']),
@@ -34,15 +41,17 @@ def generate_launch_description():
             'urdf_package': LaunchConfiguration('urdf_package'),
             'urdf_package_path': LaunchConfiguration('urdf_package_path'),
             'world': LaunchConfiguration('world_name'),
+            # Forward gui argument so headless training (gui:=false) actually works
+            'gui': LaunchConfiguration('gui'),
         }.items(),
     )
     
-    # push robot_description to factory and spawn robot in gazebo
+    # Spawn close to ground (was -z 0.5) to prevent bouncing/drifting off origin
     urdf_spawner_node = Node(
         package='gazebo_ros',
         executable='spawn_entity.py',
         name='urdf_spawner',
-        arguments=['-topic', '/robot_description', '-entity', 'robot', '-z', '0.5', '-unpause'],
+        arguments=['-topic', '/robot_description', '-entity', 'robot', '-z', '0.02', '-unpause'],
         output='screen',
     )
     
@@ -59,21 +68,24 @@ def generate_launch_description():
     )
     
     slam_toolbox = IncludeLaunchDescription(
-	PythonLaunchDescriptionSource(
-	    PathJoinSubstitution([
-		FindPackageShare('slam_toolbox'),
-		'launch',
-		'online_async_launch.py'
-	    ])
-	),
-	launch_arguments={
+        PythonLaunchDescriptionSource(
+            PathJoinSubstitution([
+                FindPackageShare('slam_toolbox'),
+                'launch',
+                'online_async_launch.py'
+            ])
+        ),
+        condition=IfCondition(LaunchConfiguration('use_slam')),
+        launch_arguments={
             'use_sim_time': 'true',
-	}.items()
+        }.items()
     )
     
+    # Enable sim time so reward dt matches Gazebo clock
     reward_node = Node(
-    	package='moving_bot',
-    	executable='reward_sys',
+        package='moving_bot',
+        executable='reward_sys',
+        parameters=[{'use_sim_time': True}],
     )
     
     # -- Chain Reaction --
@@ -103,6 +115,7 @@ def generate_launch_description():
         model_arg,
         world_arg,
         gui_arg,
+        use_slam_arg,
         gazebo_launch,
         urdf_spawner_node,
         spawn_then_jsb,

@@ -2,17 +2,18 @@
 import subprocess
 import os
 import signal
-import time
 
-def open_world(world_path, package='moving_bot', launch_file='diff_launch.py'):
-
+def open_world(world_path, package='moving_bot', launch_file='diff_launch.py',
+               gui=False, use_slam=False):
+    # Default headless + no SLAM for faster RL training; pass gui=True for watching
     command = [
         'ros2',
         'launch',
         package,
         launch_file,
         f'world_name:={os.path.abspath(world_path)}',
-        'gui:=true'
+        f'gui:={str(gui).lower()}',
+        f'use_slam:={str(use_slam).lower()}',
     ]
 
     print("Starting Gazebo with command:")
