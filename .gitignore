@@ -1,1 +1,24 @@
 .vscode/
+# ROS generated files
+build/
+install/
+log/
+
+# Python generated files
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# Local training files
+RL/future_training/
+RL/maze
+RL/saved_checkpoints/
+RL/text_files/
+
+# Ignore the entire training worlds folder
+RL/training_worlds/
+
+# Local configuration
+env_manual.txt

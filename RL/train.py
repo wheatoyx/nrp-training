@@ -23,9 +23,9 @@ import rl_utils as cfg
 WARMUP_STEPS = 2000          # random actions before using policy
 MIN_BUFFER_TO_TRAIN = 1000   # avoids overfitting right after resuming from checkpoint
 NOISE_STD = 0.2              # exploration noise (normalised scale)
-BUFFER_SIZE = 100_000
+BUFFER_SIZE = 10_000
 N_PASSES = 10                # full passes over all worlds
-EPISODES_PER_WORLD = 20      # reuse one Gazebo launch across multiple episodes
+EPISODES_PER_WORLD = 5      # reuse one Gazebo launch across multiple episodes
 SPAWN_YAW_JITTER = 0.15      # rad; small heading randomisation for generalisation
 # ------------------------------------------------------------------------
 
@@ -207,7 +207,7 @@ def main():
             for world in worlds:
                 goal_x, goal_y = goals[cfg.world_number(world)]
                 node.reset_cache()
-                proc = gaz.open_world(str(world), gui=False, use_slam=False)
+                proc = gaz.open_world(str(world), gui=True, use_slam=False)
 
                 try:
                     wait_for_controllers(node, timeout=60.0)
