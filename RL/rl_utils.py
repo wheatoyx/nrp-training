@@ -14,7 +14,7 @@ STATE_DIM = 5 + N_SECTORS          # [v, w, sin(err), cos(err), dist] + lidar
 MAX_ACTION = np.array([0.2, 1.0])  # m/s, rad/s (matches diffdrive_bot.yaml)
 MAX_GOAL_DIST = 2.0                # metres (avoids squashing short-range distances)
 MAX_LIDAR_RANGE = 3.0              # metres (fixed scale for sim-to-real transfer)
-GOAL_RADIUS = 0.10                 # metres (matches reward_system.py)
+GOAL_RADIUS = 0.06                 # metres (matches reward_system.py)
 
 STEP_DT = 0.1                      # seconds per control step
 EP_TIME = 30.0                     # episode timeout in sim-seconds

@@ -23,9 +23,9 @@ import rl_utils as cfg
 WARMUP_STEPS = 2000          # random actions before using policy
 MIN_BUFFER_TO_TRAIN = 1000   # avoids overfitting right after resuming from checkpoint
 NOISE_STD = 0.2              # exploration noise (normalised scale)
-BUFFER_SIZE = 10_000
+BUFFER_SIZE = 50_000
 N_PASSES = 10                # full passes over all worlds
-EPISODES_PER_WORLD = 5      # reuse one Gazebo launch across multiple episodes
+EPISODES_PER_WORLD = 3      # reuse one Gazebo launch across multiple episodes
 SPAWN_YAW_JITTER = 0.15      # rad; small heading randomisation for generalisation
 # ------------------------------------------------------------------------
 
@@ -162,26 +162,42 @@ _NET_KEYS = ('actor', 'critic1', 'critic2', 'target_actor', 'target_critic1', 't
 _OPT_KEYS = ('actor_optimizer', 'critic_optimizer')
 
 
-def save_checkpoint(agent, total_steps):
+
+def save_checkpoint(agent, total_steps, buffer):
     ckpt = {k: getattr(agent, k).state_dict() for k in _NET_KEYS + _OPT_KEYS}
-    ckpt.update(total_steps=total_steps, total_it=agent.total_it)
+    ckpt.update(
+        total_steps=total_steps,
+        total_it=agent.total_it,
+        replay_buffer=buffer.__dict__
+    )
     torch.save(ckpt, cfg.CHECKPOINT_PATH)
+    print(f"Checkpoint and replay buffer saved ({len(buffer)} transitions)")
 
 
-def load_checkpoint(agent, device):
+def load_checkpoint(agent, device, buffer):
     if not cfg.CHECKPOINT_PATH.exists():
         print("No checkpoint found. Starting fresh training.")
         return 0
-    ckpt = torch.load(cfg.CHECKPOINT_PATH, map_location=device, weights_only=True)
+
+    ckpt = torch.load(cfg.CHECKPOINT_PATH, map_location=device, weights_only=False)
+
     for k in _NET_KEYS:
         getattr(agent, k).load_state_dict(ckpt[k])
+
     for k in _OPT_KEYS:
         if k in ckpt:
             getattr(agent, k).load_state_dict(ckpt[k])
+
     agent.total_it = ckpt.get("total_it", 0)
+
+    if "replay_buffer" in ckpt:
+        buffer.__dict__.update(ckpt["replay_buffer"])
+        print(f"Replay buffer restored: {len(buffer)} transitions")
+
     total_steps = ckpt.get("total_steps", 0)
     print(f"Loaded checkpoint, resuming from step {total_steps}")
     return total_steps
+
 
 
 def main():
@@ -195,7 +211,8 @@ def main():
 
     agent = model_structure.TD3(cfg.STATE_DIM, 128, device=device)
     buffer = model_structure.ReplayBuffer(cfg.STATE_DIM, 2, BUFFER_SIZE)
-    total_steps = load_checkpoint(agent, device)
+    total_steps = load_checkpoint(agent, device, buffer)
+    exploration_steps = WARMUP_STEPS - int(input("Enter number of random steps: "))
 
     goals = cfg.load_goals(cfg.GOALS_FILE)
     worlds = sorted(w for w in cfg.WORLD_FOLDER.glob('*.sdf') if cfg.world_number(w) in goals)
@@ -207,7 +224,7 @@ def main():
             for world in worlds:
                 goal_x, goal_y = goals[cfg.world_number(world)]
                 node.reset_cache()
-                proc = gaz.open_world(str(world), gui=True, use_slam=False)
+                proc = gaz.open_world(str(world), gui=False, use_slam=False)
 
                 try:
                     wait_for_controllers(node, timeout=60.0)
@@ -248,7 +265,7 @@ def main():
                         net_reward, terminated, timed_out = 0.0, False, False
 
                         while True:
-                            if total_steps < WARMUP_STEPS:
+                            if exploration_steps < WARMUP_STEPS:
                                 action = np.random.uniform(-1.0, 1.0, size=2).astype(np.float32)
                             else:
                                 action = agent.select_action(state, NOISE_STD)
@@ -270,7 +287,7 @@ def main():
                             buffer.add(state, action, next_state, net_reward, float(terminated))
 
                             # Delay updates until warmup finishes and buffer has enough samples
-                            if total_steps >= WARMUP_STEPS and len(buffer) >= MIN_BUFFER_TO_TRAIN:
+                            if len(buffer) >= MIN_BUFFER_TO_TRAIN:
                                 info = agent.train(buffer)
                                 # Log on even total_it so actor_loss (updated every policy_delay=2) is present
                                 if info and 'actor_loss' in info and agent.total_it % 200 == 0:
@@ -280,6 +297,7 @@ def main():
                             state = next_state
                             ep_return += net_reward
                             ep_steps += 1
+                            exploration_steps += 1
                             total_steps += 1
                             if terminated or timed_out:
                                 break
@@ -287,15 +305,15 @@ def main():
                         node.stop_robot()
                         dist_left = np.hypot(goal_x - node.model_pose.position.x,
                                              goal_y - node.model_pose.position.y)
-                        reached = dist_left <= cfg.GOAL_RADIUS or (terminated and net_reward >= 50.0)
+                        reached = result.goal_reached
                         outcome = "GOAL" if reached else ("TIMEOUT" if timed_out else "COLLISION")
                         print(f"[pass {pass_idx+1}] {world.name} ep {ep+1}/{EPISODES_PER_WORLD}: "
-                              f"{outcome} | ret={ep_return:.1f} | steps={ep_steps} | total={total_steps}")
+                              f"{outcome} | ret={ep_return:.1f} | steps={ep_steps} | time_elapsed={node.now()-ep_start} total={total_steps}")
                 finally:
                     node.stop_robot()
                     gaz.close_world(proc)
 
-                save_checkpoint(agent, total_steps)
+                save_checkpoint(agent, total_steps, buffer)
         print("Full Run Completed!")
     finally:
         node.destroy_node()

@@ -9,7 +9,7 @@ from rl_interfaces.srv import RewardStep
 
 
 # Reward config (robot is ~12x11.6 cm; LiDAR range_min is 0.09 m)
-GOAL_RADIUS = 0.10           # wider than 0.06m so goal is reachable for a 12cm robot
+GOAL_RADIUS = 0.06           # wider than 0.06m so goal is reachable for a 12cm robot
 GOAL_REWARD = 100.0
 REWARD_PER_METRE = 50.0
 COLLISION_PENALTY = 50.0
@@ -54,6 +54,7 @@ class RewardMonitor(Node):
         self.collision_just_happened = False
         self.done = False
         self.robot_x = self.robot_y = self.min_lidar = None
+        self.goal_reached = False
 
     def collision_callback(self, msg):
         if not self.done and len(msg.states) > 0:
@@ -84,6 +85,7 @@ class RewardMonitor(Node):
         self.robot_y = msg.pose[idx].position.y
         if not self.done and not self.collision_just_happened and self.goal_x is not None and self.goal_distance() <= GOAL_RADIUS:
             self.done = True
+            self.goal_reached = True
             self.curr_reward += GOAL_REWARD
 
     def update_reward(self, request, response):
@@ -92,6 +94,7 @@ class RewardMonitor(Node):
             response.reward = float(self.curr_reward)
             response.done = bool(self.done and ready)
             response.valid = ready
+            response.goal_reached = self.goal_reached
             return response
 
         now_sec = self.get_clock().now().nanoseconds / 1e9
@@ -118,6 +121,7 @@ class RewardMonitor(Node):
         response.reward = float(self.curr_reward)
         response.done = self.done
         response.valid = True
+        response.goal_reached = self.goal_reached
         return response
 
 

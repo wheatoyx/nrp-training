@@ -8,6 +8,7 @@ from rclpy.parameter import Parameter
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import LaserScan
+from pathlib import Path
 
 import gazebo_control as gaz
 import model_structure
@@ -78,7 +79,7 @@ def main():
         if not cfg.CHECKPOINT_PATH.exists():
             raise FileNotFoundError(f"Checkpoint not found: {cfg.CHECKPOINT_PATH}")
 
-        ckpt = torch.load(cfg.CHECKPOINT_PATH, map_location=device, weights_only=True)
+        ckpt = torch.load(cfg.CHECKPOINT_PATH, map_location=device, weights_only=False)
         agent.actor.load_state_dict(ckpt['actor'])
         agent.actor.eval()
         print("Trained actor loaded!")
@@ -86,7 +87,9 @@ def main():
         goals = cfg.load_goals(cfg.GOALS_FILE)
         worlds = sorted(w for w in cfg.WORLD_FOLDER.glob('*.sdf') if cfg.world_number(w) in goals)
         print(f"Found {len(worlds)} worlds.")
-
+        total_episodes = 0
+        successful_episodes = 0
+        successful_times = []
         for world in worlds:
             goal_x, goal_y = goals[cfg.world_number(world)]
             print(f"\n=== {world.name} | Goal: ({goal_x}, {goal_y}) ===")
@@ -110,6 +113,9 @@ def main():
                     state = node.get_observation(goal_x, goal_y)
                     action = agent.select_action(state, 0.0)  # deterministic evaluation
                     node.send_action(action)
+                    v, w = cfg.scale_action(action)
+                    if steps % 5 == 0:
+                        print(f"velocity:{v} | angular:{w}")
                     node.sim_sleep(cfg.STEP_DT)
                     steps += 1
 
@@ -124,11 +130,46 @@ def main():
                     if node.now() - episode_start >= cfg.EP_TIME:
                         print("Time limit reached.")
                         break
+                episode_time = node.now() - episode_start
+                total_episodes += 1
+
+                if distance <= cfg.GOAL_RADIUS:
+                    successful_episodes += 1
+                    successful_times.append(episode_time)
+                    print(f"Episode successful in {episode_time:.2f} simulated seconds.")
+                else:
+                    print(f"Episode failed after {episode_time:.2f} simulated seconds.")
+
+                success_rate = successful_episodes / total_episodes * 100.0
+
+                print("\n--- Running Statistics ---")
+                print(f"Episodes: {total_episodes}")
+                print(f"Successful: {successful_episodes}")
+                print(f"Success rate: {success_rate:.2f}%")
+
+                if successful_times:
+                    print(f"Average successful time: {np.mean(successful_times):.2f} simulated seconds")
+                else:
+                    print("Average successful time: N/A (no successful episodes yet)")
+                        
             finally:
                 node.stop_robot()
                 gaz.close_world(proc)
                 proc = None
+        print("\n========== FINAL EVALUATION ==========")
+        print(f"Total episodes: {total_episodes}")
+        print(f"Successful episodes: {successful_episodes}")
+        print(f"Failed episodes: {total_episodes - successful_episodes}")
+        print(f"Success rate: {successful_episodes / total_episodes * 100.0:.2f}%"
+            if total_episodes > 0 else "Success rate: N/A")
 
+        if successful_times:
+            print(f"Average successful time: {np.mean(successful_times):.2f} s")
+            print(f"Fastest successful time: {np.min(successful_times):.2f} s")
+            print(f"Slowest successful time: {np.max(successful_times):.2f} s")
+        else:
+            print("No successful episodes.")
+        print("======================================")
         print("\nFinished watching all worlds!")
     finally:
         if proc is not None:

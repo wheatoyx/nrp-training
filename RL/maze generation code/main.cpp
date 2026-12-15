@@ -66,7 +66,7 @@ void save_goal(ll world_num, double goal_x, double goal_y) {
     out.close();
 }
 
-void choose_and_save_goal(
+pair<double, double> choose_and_save_goal(
     const vector<vll>& grid,
     ll world_num
 ) {
@@ -85,7 +85,7 @@ void choose_and_save_goal(
 
     if (empty_cells.empty()) {
         cerr << "ERROR: No empty cells available!\n";
-        return;
+        return origin;
     }
 
     // Randomly select an empty cell
@@ -106,13 +106,14 @@ void choose_and_save_goal(
 
     cout << "Random goal selected: ("
          << goal_x << ", " << goal_y << ")\n";
+    return {goal_x, goal_y};
 }
 
 // ---------------------------------------------------------------------------
 // World file (SDF) writing
 // ---------------------------------------------------------------------------
 
-void generate_world_file(const string& wall_desc, ll world_num, const string& algo) {
+void generate_world_file(const string& wall_desc, ll world_num, const string& algo, double goal_x, double goal_y) {
 
     fs::path source = "Sample World.txt";
     fs::path folder = "training_worlds";
@@ -146,6 +147,57 @@ void generate_world_file(const string& wall_desc, ll world_num, const string& al
             wall_desc
         );
     }
+    // Generate separate visual-only goal model
+	ostringstream goal_model;
+	goal_model << fixed << setprecision(6);
+
+	goal_model
+		<< "\n    <model name='goal_marker'>\n"
+		<< "      <static>true</static>\n"
+		<< "      <pose>" << goal_x << " " << goal_y
+		<< " 0 0 0 0</pose>\n"
+
+		<< "      <link name='goal_link'>\n"
+		<< "        <visual name='goal_visual'>\n"
+
+		// Raise cylinder so its bottom sits on the ground
+		<< "          <pose>0 0 0.010 0 0 0</pose>\n"
+
+		<< "          <geometry>\n"
+		<< "            <cylinder>\n"
+		<< "              <radius>0.06</radius>\n"
+		<< "              <length>0.020</length>\n"
+		<< "            </cylinder>\n"
+		<< "          </geometry>\n"
+
+		<< "          <material>\n"
+		<< "            <ambient>0 0 1 1</ambient>\n"
+		<< "            <diffuse>0 0 1 1</diffuse>\n"
+		<< "            <specular>0.2 0.2 0.5 1</specular>\n"
+		<< "          </material>\n"
+
+		<< "        </visual>\n"
+		<< "      </link>\n"
+		<< "    </model>\n";
+	
+	const string walls_start_tag = "<model name='walls'>";
+	size_t walls_start = content.find(walls_start_tag);
+
+	if (walls_start == string::npos) {
+		cerr << "ERROR: Walls model not found!\n";
+		return;
+	}
+
+	size_t walls_end = content.find("</model>", walls_start);
+
+	if (walls_end == string::npos) {
+		cerr << "ERROR: Walls closing tag not found!\n";
+		return;
+	}
+
+	walls_end += string("</model>").length();
+
+	content.insert(walls_end, goal_model.str());
 
     // write to modified file
     ofstream out(output);
@@ -219,13 +271,33 @@ bool build_world(const vector<vll>& complete_grid, ll world_num, const string& a
 		wall_num++;
 	}
 
-	generate_world_file(wall_sdf, world_num, algo);
-
+	// Select goal before generating the SDF
 	if (has_goal) {
+
 		save_goal(world_num, goal_x, goal_y);
-		cout << "Goal from file: (" << goal_x << ", " << goal_y << ")\n";
+
+		cout << "Goal from file: ("
+			 << goal_x << ", " << goal_y << ")\n";
+
 	}
-	else choose_and_save_goal(complete_grid, world_num);
+	else {
+
+		auto goal = choose_and_save_goal(
+			complete_grid, world_num
+		);
+
+		goal_x = goal.first;
+		goal_y = goal.second;
+	}
+
+	// Generate walls AND goal marker
+	generate_world_file(
+		wall_sdf,
+		world_num,
+		algo,
+		goal_x,
+		goal_y
+	);
 
 	return true;
 }
