@@ -119,7 +119,7 @@ class TD3:
             lr=lr_critic
         )
 
-    def select_action(self, state, noise_std=0.0):
+    def select_action(self, state, tra_noise_std=0.0, ang_noise_std=0.0, angular_bias=0.0):
         state = torch.as_tensor(
             state, dtype=torch.float32, device=self.device
         ).unsqueeze(0)
@@ -127,7 +127,12 @@ class TD3:
         with torch.no_grad():
             action = self.actor(state).cpu().numpy()[0]
 
-        action += np.random.normal(0.0, noise_std, size=action.shape)
+        noise = np.array([
+            np.random.normal(0.0, tra_noise_std),
+            np.random.normal(angular_bias, ang_noise_std)
+        ], dtype=np.float32)
+
+        action += noise
 
         return np.clip(action, -1.0, 1.0)
 

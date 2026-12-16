@@ -66,6 +66,42 @@ void save_goal(ll world_num, double goal_x, double goal_y) {
     out.close();
 }
 
+// ---------------------------------------------------------------------------
+// Waypoint saving
+// ---------------------------------------------------------------------------
+
+// Append ordered waypoint coordinates to training_worlds/waypoints.txt
+void save_waypoints(
+    ll world_num,
+    const vector<pair<double, double>>& waypoints
+) {
+    fs::create_directories("training_worlds");
+
+    fs::path waypoint_file =
+        fs::path("training_worlds") / "waypoints.txt";
+
+    ofstream out(waypoint_file, ios::app);
+
+    if (!out.is_open()) {
+        cerr << "ERROR: Could not open waypoints.txt\n";
+        return;
+    }
+
+    out << fixed << setprecision(6);
+
+    out << "world " << world_num
+        << " waypoint_count " << waypoints.size() << "\n";
+
+    for (ll i = 0; i < (ll)waypoints.size(); i++) {
+        out << i + 1 << " "
+            << waypoints[i].first << " "
+            << waypoints[i].second << "\n";
+    }
+
+    out << "\n";
+    out.close();
+}
+
 pair<double, double> choose_and_save_goal(
     const vector<vll>& grid,
     ll world_num
@@ -363,13 +399,33 @@ void generate_world(bool randomise, ll world_num, ll mini, ll maxi) {
 // Sets global n on success.
 // ---------------------------------------------------------------------------
 bool load_layout(const fs::path& path, vector<vll>& grid, double& cell_size,
-                 bool& has_goal, double& goal_x, double& goal_y) {
+                 bool& has_goal, double& goal_x, double& goal_y, vector<pair<double, double>>& waypoints) {
 	ifstream in(path);
 	if (!in.is_open()) { cerr << "ERROR: could not open " << path << "\n"; return false; }
-
+	
 	ll file_n = -1, goal_row = -1;
-	cell_size = -1; goal_x = goal_y = 0; has_goal = false;
+	ll waypoint_count = 0;
+
+	cell_size = -1;
+	goal_x = goal_y = 0;
+	has_goal = false;
+
 	grid.clear();
+	waypoints.clear();
+
+	struct WaypointData {
+		ll row = -1;
+		ll col = -1;
+		double x = 0;
+		double y = 0;
+
+		bool has_row = false;
+		bool has_col = false;
+		bool has_x = false;
+		bool has_y = false;
+	};
+
+	map<ll, WaypointData> waypoint_data;
 
 	string line;
 	while (getline(in, line)) {
@@ -388,14 +444,56 @@ bool load_layout(const fs::path& path, vector<vll>& grid, double& cell_size,
 		}
 		else {
 			istringstream ss(line);
+
 			string key;
 			ss >> key;
+
 			if (key == "n") ss >> file_n;
 			else if (key == "cell_size") ss >> cell_size;
+
 			else if (key == "goal_row") ss >> goal_row;
 			else if (key == "goal_x") ss >> goal_x;
 			else if (key == "goal_y") ss >> goal_y;
-			// other keys (grid, origin, robot_*, goal_col, ...) are ignored
+
+			else if (key == "waypoint_count") {
+				ss >> waypoint_count;
+			}
+
+			// Read individual waypoint fields
+			else if (key.rfind("waypoint_", 0) == 0) {
+
+				size_t second_underscore = key.find('_', 9);
+
+				if (second_underscore == string::npos) continue;
+
+				ll index = stoll(
+					key.substr(9, second_underscore - 9)
+				);
+
+				string field = key.substr(second_underscore + 1);
+
+				double value;
+				if (!(ss >> value)) continue;
+
+				WaypointData& wp = waypoint_data[index];
+
+				if (field == "row") {
+					wp.row = (ll)value;
+					wp.has_row = true;
+				}
+				else if (field == "col") {
+					wp.col = (ll)value;
+					wp.has_col = true;
+				}
+				else if (field == "x") {
+					wp.x = value;
+					wp.has_x = true;
+				}
+				else if (field == "y") {
+					wp.y = value;
+					wp.has_y = true;
+				}
+			}
 		}
 	}
 
@@ -403,6 +501,58 @@ bool load_layout(const fs::path& path, vector<vll>& grid, double& cell_size,
 	if ((ll)grid.size() != file_n + 2) { cerr << "ERROR: " << path << ": expected " << file_n + 2 << " grid rows, got " << grid.size() << "\n"; return false; }
 	for (auto& row : grid) {
 		if ((ll)row.size() != file_n + 2) { cerr << "ERROR: " << path << ": a grid row does not have " << file_n + 2 << " columns\n"; return false; }
+	}
+	
+	// Validate waypoint count
+	if (waypoint_count < 0) {
+		cerr << "ERROR: Invalid waypoint count in "
+			 << path << "\n";
+		return false;
+	}
+
+	if ((ll)waypoint_data.size() != waypoint_count) {
+		cerr << "ERROR: Waypoint count does not match waypoint data in "
+			 << path << "\n";
+		return false;
+	}
+
+	// Read waypoints in their original order
+	for (ll i = 1; i <= waypoint_count; i++) {
+
+		if (!waypoint_data.count(i)) {
+			cerr << "ERROR: Missing waypoint " << i
+				 << " in " << path << "\n";
+			return false;
+		}
+
+		WaypointData& wp = waypoint_data[i];
+
+		if (!wp.has_row || !wp.has_col ||
+			!wp.has_x || !wp.has_y) {
+
+			cerr << "ERROR: Incomplete waypoint " << i
+				 << " in " << path << "\n";
+			return false;
+		}
+
+		// Check grid boundaries
+		if (wp.row < 0 || wp.col < 0 ||
+			wp.row >= file_n + 2 ||
+			wp.col >= file_n + 2) {
+
+			cerr << "ERROR: Waypoint " << i
+				 << " is outside the grid.\n";
+			return false;
+		}
+
+		// Check that waypoint is on a free cell
+		if (grid[wp.row][wp.col] == 1) {
+			cerr << "ERROR: Waypoint " << i
+				 << " is on a wall.\n";
+			return false;
+		}
+
+		waypoints.eb(wp.x, wp.y);
 	}
 
 	n = file_n;
@@ -442,9 +592,10 @@ void generate_from_files(ll start_world) {
 		vector<vll> grid;
 		double cell_size, goal_x, goal_y;
 		bool has_goal;
+		vector<pair<double, double>> waypoints;
 
 		cout << "Loading " << path.filename().string() << " ... ";
-		if (!load_layout(path, grid, cell_size, has_goal, goal_x, goal_y)) continue;
+		if (!load_layout(path, grid, cell_size, has_goal, goal_x, goal_y, waypoints)) continue;
 
 		worlds_generated++;
 		if (cell_size > 0) width = cell_size; // file's cell size wins; else keep the one entered at start
@@ -464,6 +615,10 @@ void generate_from_files(ll start_world) {
 		if (worlds_generated <= 3) print_grid(grid);
 
 		if (build_world(grid, world_num, "TXT", has_goal, goal_x, goal_y)) {
+			save_waypoints(world_num, waypoints);
+
+			cout << "Saved " << waypoints.size()
+				 << " waypoint(s).\n";
 			world_num++;
 			success++;
 		}

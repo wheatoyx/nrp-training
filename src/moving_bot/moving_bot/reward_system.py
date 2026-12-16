@@ -11,10 +11,10 @@ from rl_interfaces.srv import RewardStep
 # Reward config (robot is ~12x11.6 cm; LiDAR range_min is 0.09 m)
 GOAL_RADIUS = 0.06           # wider than 0.06m so goal is reachable for a 12cm robot
 GOAL_REWARD = 100.0
-REWARD_PER_METRE = 50.0
+REWARD_PER_METRE = 70.0
 COLLISION_PENALTY = 50.0
-TIME_PENALTY = 1.5           # per sim-second; discourages freezing until timeout
-PROXIMITY_PENALTY = 5.0      # per sim-second; smooth repulsion near obstacles
+TIME_PENALTY = 2.5           # per sim-second; discourages freezing until timeout
+PROXIMITY_PENALTY = 5.0    # per sim-second; smooth repulsion near obstacles
 COLLISION_LIDAR_DIST = 0.095 # slightly above range_min (0.09m); catches wheel scrapes without false triggers in tight corridors
 SAFE_LIDAR_DIST = 0.18       # start applying proximity penalty inside this radius
 ROBOT_NAME = 'robot'

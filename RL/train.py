@@ -22,11 +22,14 @@ import rl_utils as cfg
 # ------------------------- training config ------------------------------
 WARMUP_STEPS = 2000          # random actions before using policy
 MIN_BUFFER_TO_TRAIN = 1000   # avoids overfitting right after resuming from checkpoint
-NOISE_STD = 0.2              # exploration noise (normalised scale)
+TRA_NOISE_STD = 0.15              # exploration noise (normalised scale)
+ANG_NOISE_STD = 0.45
 BUFFER_SIZE = 50_000
-N_PASSES = 10                # full passes over all worlds
-EPISODES_PER_WORLD = 3      # reuse one Gazebo launch across multiple episodes
+N_PASSES = 15                # full passes over all worlds
+EPISODES_PER_WORLD = 5      # reuse one Gazebo launch across multiple episodes
 SPAWN_YAW_JITTER = 0.15      # rad; small heading randomisation for generalisation
+angular_bias = 0.0
+BIAS_INTERVAL = 10
 # ------------------------------------------------------------------------
 
 
@@ -268,8 +271,19 @@ def main():
                             if exploration_steps < WARMUP_STEPS:
                                 action = np.random.uniform(-1.0, 1.0, size=2).astype(np.float32)
                             else:
-                                action = agent.select_action(state, NOISE_STD)
+                                if exploration_steps % BIAS_INTERVAL == 0:
+                                    angular_bias = np.random.choice([-0.0, 0.0])
 
+                                noise = np.array([
+                                    np.random.normal(0.0, TRA_NOISE_STD),
+                                    np.random.normal(angular_bias, ANG_NOISE_STD)
+                                ], dtype=np.float32)
+                                action = agent.select_action(
+                                    state,
+                                    TRA_NOISE_STD,
+                                    ANG_NOISE_STD,
+                                    angular_bias
+                                )
                             node.send_action(action)
                             node.sim_sleep(cfg.STEP_DT)
 

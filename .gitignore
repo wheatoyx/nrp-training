@@ -22,3 +22,4 @@ RL/training_worlds/
 
 # Local configuration
 env_manual.txt
+RL/td3_checkpoint.pt
