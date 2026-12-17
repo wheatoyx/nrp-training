@@ -14,7 +14,7 @@ STATE_DIM = 5 + N_SECTORS          # [v, w, sin(err), cos(err), dist] + lidar
 MAX_ACTION = np.array([0.2, 1.0])  # m/s, rad/s (matches diffdrive_bot.yaml)
 MAX_GOAL_DIST = 2.0                # metres (avoids squashing short-range distances)
 MAX_LIDAR_RANGE = 3.0              # metres (fixed scale for sim-to-real transfer)
-GOAL_RADIUS = 0.06                 # metres (matches reward_system.py)
+GOAL_RADIUS = 0.10                 # metres
 
 STEP_DT = 0.1                      # seconds per control step
 EP_TIME = 30.0                     # episode timeout in sim-seconds
@@ -70,6 +70,17 @@ def build_observation(pose, twist, scan, goal_x, goal_y):
 
     lidar = process_lidar(scan)
     return np.concatenate([[v, w, np.sin(err), np.cos(err), dist], lidar]).astype(np.float32)
+
+
+def mirror_transition(state, action, next_state):
+    """Return left-right mirrored (state, action, next_state)."""
+    def flip(s):
+        m = np.array(s, dtype=np.float32, copy=True)
+        m[1], m[2], m[5:] = -m[1], -m[2], m[5:][::-1]  # flip w, sin(err), and LiDAR sectors
+        return m
+    a = np.array(action, dtype=np.float32, copy=True)
+    a[1] = -a[1]  # flip commanded angular velocity
+    return flip(state), a, flip(next_state)
 
 
 def load_goals(path):

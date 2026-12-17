@@ -136,7 +136,7 @@ class TD3:
 
         return np.clip(action, -1.0, 1.0)
 
-    def train(self, replay_buffer, batch_size=256):
+    def train(self, replay_buffer, batch_size=256, bc_weight=0.0):
         if len(replay_buffer) < batch_size:
             return None
 
@@ -178,7 +178,17 @@ class TD3:
         # 2. Delayed actor + target updates
         # --------------------------------
         if self.total_it % self.policy_delay == 0:
-            actor_loss = -self.critic1(states, self.actor(states)).mean()
+            pi = self.actor(states)
+            q_val = self.critic1(states, pi)
+
+            if bc_weight > 0.0:
+                # TD3+BC actor loss
+                lmbda = 1.0 / (q_val.abs().mean().detach() + 1e-6)
+                bc_loss = F.mse_loss(pi, actions)
+                actor_loss = -lmbda * q_val.mean() + bc_weight * bc_loss
+                info["bc_loss"] = bc_loss.item()
+            else:
+                actor_loss = -q_val.mean()
 
             self.actor_optimizer.zero_grad()
             actor_loss.backward()

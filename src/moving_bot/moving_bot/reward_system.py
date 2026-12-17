@@ -3,20 +3,24 @@ import rclpy
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from gazebo_msgs.msg import ContactsState, ModelStates
+from nav_msgs.msg import Odometry
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Float32MultiArray, Bool
 from rl_interfaces.srv import RewardStep
 
 
-# Reward config (robot is ~12x11.6 cm; LiDAR range_min is 0.09 m)
-GOAL_RADIUS = 0.06           # wider than 0.06m so goal is reachable for a 12cm robot
+# Reward config
+GOAL_RADIUS = 0.10           # metres
 GOAL_REWARD = 100.0
 REWARD_PER_METRE = 70.0
-COLLISION_PENALTY = 50.0
-TIME_PENALTY = 2.5           # per sim-second; discourages freezing until timeout
-PROXIMITY_PENALTY = 5.0    # per sim-second; smooth repulsion near obstacles
-COLLISION_LIDAR_DIST = 0.095 # slightly above range_min (0.09m); catches wheel scrapes without false triggers in tight corridors
-SAFE_LIDAR_DIST = 0.18       # start applying proximity penalty inside this radius
+COLLISION_PENALTY = 40.0
+TIME_PENALTY = 2.5           # per sim-second
+STALL_PENALTY = 2.5          # per sim-second when linear_v < STALL_VEL_THRESH
+STALL_VEL_THRESH = 0.03      # m/s
+ANGULAR_PENALTY = 0.4        # per sim-second * |angular_w|
+PROXIMITY_PENALTY = 4.0      # per sim-second within SAFE_LIDAR_DIST
+COLLISION_LIDAR_DIST = 0.095 # metres
+SAFE_LIDAR_DIST = 0.14       # metres
 ROBOT_NAME = 'robot'
 
 
@@ -32,6 +36,7 @@ class RewardMonitor(Node):
 
         self.create_subscription(ContactsState, '/bumper_states', self.collision_callback, 10)
         self.create_subscription(LaserScan, '/scan', self.scan_callback, 10)
+        self.create_subscription(Odometry, '/diff_drive_base_controller/odom', self.odom_callback, 10)
         self.create_subscription(ModelStates, '/gazebo/model_states', self.model_callback, 10)
         self.create_subscription(Float32MultiArray, '/rl/goal', self.goal_callback, 10)
         self.create_subscription(Bool, '/rl/reset', self.reset_callback, 10)
@@ -42,6 +47,10 @@ class RewardMonitor(Node):
     def goal_callback(self, msg):
         if len(msg.data) >= 2:
             self.goal_x, self.goal_y = float(msg.data[0]), float(msg.data[1])
+
+    def odom_callback(self, msg):
+        self.linear_v = float(msg.twist.twist.linear.x)
+        self.angular_w = float(msg.twist.twist.angular.z)
 
     def reset_callback(self, msg):
         if msg.data:
@@ -54,6 +63,7 @@ class RewardMonitor(Node):
         self.collision_just_happened = False
         self.done = False
         self.robot_x = self.robot_y = self.min_lidar = None
+        self.linear_v = self.angular_w = 0.0
         self.goal_reached = False
 
     def collision_callback(self, msg):
@@ -114,10 +124,17 @@ class RewardMonitor(Node):
         if self.min_lidar < SAFE_LIDAR_DIST:
             prox_penalty = PROXIMITY_PENALTY * (SAFE_LIDAR_DIST - self.min_lidar) / SAFE_LIDAR_DIST * dt
 
+        # Stall and angular velocity penalties
+        stall_penalty = STALL_PENALTY * dt if self.linear_v < STALL_VEL_THRESH else 0.0
+        angular_penalty = ANGULAR_PENALTY * abs(self.angular_w) * dt
+
         if collided:
             self.done = True
 
-        self.curr_reward += dist_reward - collision_penalty - TIME_PENALTY * dt - prox_penalty
+        self.curr_reward += (
+            dist_reward - collision_penalty - TIME_PENALTY * dt
+            - prox_penalty - stall_penalty - angular_penalty
+        )
         response.reward = float(self.curr_reward)
         response.done = self.done
         response.valid = True

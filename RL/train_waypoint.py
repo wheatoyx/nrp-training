@@ -36,11 +36,11 @@ EPISODES_PER_WORLD = 5
 
 SPAWN_YAW_JITTER = 0.15
 
-# Waypoint settings
+# Waypoint & demonstration settings
 WAYPOINT_RADIUS = 0.12
-
-# Teacher uses the pretrained actor without exploration noise.
-# The teacher remains frozen throughout training.
+TEACHER_NOISE_STD = 0.05   # Gaussian noise std added to teacher actions
+BC_WEIGHT = 1.5            # BC MSE loss weight in TD3+BC
+USE_MIRROR_AUG = True      # store left-right mirrored transitions
 
 # Separate checkpoint: never overwrite your original TD3 checkpoint.
 WAYPOINT_CHECKPOINT = (
@@ -518,7 +518,7 @@ def create_teacher(agent, device):
     return teacher
 
 
-def teacher_select_action(teacher, state, device):
+def teacher_select_action(teacher, state, device, noise_std=0.0):
 
     state_tensor = torch.as_tensor(
         state,
@@ -529,6 +529,9 @@ def teacher_select_action(teacher, state, device):
     with torch.no_grad():
 
         action = teacher(state_tensor).cpu().numpy()[0]
+
+    if noise_std > 0.0:
+        action = action + np.random.normal(0.0, noise_std, size=action.shape)
 
     return np.clip(
         action,
@@ -936,7 +939,8 @@ def main():
                             action = teacher_select_action(
                                 teacher,
                                 teacher_state,
-                                device
+                                device,
+                                noise_std=TEACHER_NOISE_STD
                             )
 
                             # --------------------------------------------
@@ -990,14 +994,28 @@ def main():
                                 net_reward,
                                 float(terminated)
                             )
+                            if USE_MIRROR_AUG:
+                                ms, ma, mns = cfg.mirror_transition(
+                                    state, action, next_state
+                                )
+                                buffer.add(
+                                    ms,
+                                    ma,
+                                    mns,
+                                    net_reward,
+                                    float(terminated)
+                                )
 
                             # --------------------------------------------
-                            # 7. TRAIN STUDENT ACTOR + BOTH CRITICS
+                            # 7. TRAIN STUDENT ACTOR + BOTH CRITICS (TD3+BC)
                             # --------------------------------------------
 
                             if len(buffer) >= MIN_BUFFER_TO_TRAIN:
 
-                                info = agent.train(buffer)
+                                info = agent.train(
+                                    buffer,
+                                    bc_weight=BC_WEIGHT
+                                )
 
                                 if (
                                     info
@@ -1008,7 +1026,8 @@ def main():
                                     print(
                                         f"step {total_steps}: "
                                         f"critic={info['critic_loss']:.4f} "
-                                        f"actor={info['actor_loss']:.4f}"
+                                        f"actor={info['actor_loss']:.4f} "
+                                        f"bc={info.get('bc_loss', 0.0):.4f}"
                                     )
 
                             # --------------------------------------------

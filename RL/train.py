@@ -22,14 +22,13 @@ import rl_utils as cfg
 # ------------------------- training config ------------------------------
 WARMUP_STEPS = 2000          # random actions before using policy
 MIN_BUFFER_TO_TRAIN = 1000   # avoids overfitting right after resuming from checkpoint
-TRA_NOISE_STD = 0.15              # exploration noise (normalised scale)
-ANG_NOISE_STD = 0.45
+TRA_NOISE_STD = 0.20         # linear velocity exploration noise
+ANG_NOISE_STD = 0.25         # angular velocity exploration noise
 BUFFER_SIZE = 50_000
 N_PASSES = 15                # full passes over all worlds
-EPISODES_PER_WORLD = 5      # reuse one Gazebo launch across multiple episodes
-SPAWN_YAW_JITTER = 0.15      # rad; small heading randomisation for generalisation
-angular_bias = 0.0
-BIAS_INTERVAL = 10
+EPISODES_PER_WORLD = 5       # episodes per Gazebo launch
+SPAWN_YAW_JITTER = 0.15      # rad
+USE_MIRROR_AUG = True        # store left-right mirrored transitions
 # ------------------------------------------------------------------------
 
 
@@ -271,18 +270,10 @@ def main():
                             if exploration_steps < WARMUP_STEPS:
                                 action = np.random.uniform(-1.0, 1.0, size=2).astype(np.float32)
                             else:
-                                if exploration_steps % BIAS_INTERVAL == 0:
-                                    angular_bias = np.random.choice([-0.0, 0.0])
-
-                                noise = np.array([
-                                    np.random.normal(0.0, TRA_NOISE_STD),
-                                    np.random.normal(angular_bias, ANG_NOISE_STD)
-                                ], dtype=np.float32)
                                 action = agent.select_action(
                                     state,
                                     TRA_NOISE_STD,
                                     ANG_NOISE_STD,
-                                    angular_bias
                                 )
                             node.send_action(action)
                             node.sim_sleep(cfg.STEP_DT)
@@ -299,9 +290,12 @@ def main():
 
                             # Only mark true terminal states (goal/collision) as done, not timeouts
                             buffer.add(state, action, next_state, net_reward, float(terminated))
+                            if USE_MIRROR_AUG:
+                                ms, ma, mns = cfg.mirror_transition(state, action, next_state)
+                                buffer.add(ms, ma, mns, net_reward, float(terminated))
 
                             # Delay updates until warmup finishes and buffer has enough samples
-                            if len(buffer) >= MIN_BUFFER_TO_TRAIN:
+                            if exploration_steps >= WARMUP_STEPS and len(buffer) >= MIN_BUFFER_TO_TRAIN:
                                 info = agent.train(buffer)
                                 # Log on even total_it so actor_loss (updated every policy_delay=2) is present
                                 if info and 'actor_loss' in info and agent.total_it % 200 == 0:
