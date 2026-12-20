@@ -6,17 +6,15 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 
-# Dependencies
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 
-# Include directories
 include_directories(include)
 
-# RL navigation executable
+# RL navigation
 add_executable(rl_navigation_node
     src/ros/main.cpp
     src/navigation/rl_navigation_node.cpp
@@ -24,32 +22,40 @@ add_executable(rl_navigation_node
 )
 
 ament_target_dependencies(rl_navigation_node
-    rclcpp
-    sensor_msgs
-    geometry_msgs
-    nav_msgs
+    rclcpp sensor_msgs geometry_msgs nav_msgs
 )
 
-# Install executable
+# Topological navigation
+add_executable(topological_navigation_node
+    src/ros/topological_main.cpp
+    src/navigation/topological_navigation_node.cpp
+    src/perception/scan_processor.cpp
+    src/perception/place_detector.cpp
+    src/mapping/topological_graph.cpp
+    src/mapping/graph_builder.cpp
+    src/mapping/graph_updater.cpp
+    src/planning/graph_planner.cpp
+)
+
+ament_target_dependencies(topological_navigation_node
+    rclcpp sensor_msgs geometry_msgs nav_msgs
+)
+
 install(TARGETS
     rl_navigation_node
+    topological_navigation_node
     DESTINATION lib/${PROJECT_NAME}
 )
 
-# Install headers
 install(DIRECTORY include/
     DESTINATION include
 )
 
-# Testing and linting
 if(BUILD_TESTING)
     find_package(ament_lint_auto REQUIRED)
-
     set(ament_cmake_copyright_FOUND TRUE)
     set(ament_cmake_cpplint_FOUND TRUE)
-
     ament_lint_auto_find_test_dependencies()
 endif()
 
 ament_package()
-

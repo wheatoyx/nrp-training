@@ -37,6 +37,9 @@ private:
 
     void publishCommand(
         const NeuralNetwork::Action& action);
+        
+    void goalCallback(
+        const geometry_msgs::msg::PoseStamped::SharedPtr msg);
 
     // Neural network instance
     NativeInference network_;
@@ -59,9 +62,6 @@ private:
     sensor_msgs::msg::LaserScan::SharedPtr latest_scan_;
 
     nav_msgs::msg::Odometry::SharedPtr latest_odom_;
-    
-    void goalCallback(
-        const geometry_msgs::msg::PoseStamped::SharedPtr msg);
 
     rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr goal_sub_;
     geometry_msgs::msg::PoseStamped::SharedPtr latest_goal_;
