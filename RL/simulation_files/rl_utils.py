@@ -3,7 +3,7 @@ import re
 import numpy as np
 
 # Relative paths so the repo runs on any machine without editing paths
-RL_DIR = Path(__file__).resolve().parent
+RL_DIR = Path(__file__).resolve().parent.parent
 WORLD_FOLDER = RL_DIR / 'training_worlds'
 GOALS_FILE = WORLD_FOLDER / 'goals.txt'
 CHECKPOINT_PATH = RL_DIR / 'td3_checkpoint.pt'

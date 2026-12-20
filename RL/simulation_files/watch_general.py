@@ -95,7 +95,7 @@ def main():
             print(f"\n=== {world.name} | Goal: ({goal_x}, {goal_y}) ===")
 
             node.odom = node.scan = None
-            proc = gaz.open_world(str(world), gui=True, use_slam=False)
+            proc = gaz.open_world(str(world), gui=False, use_slam=False)
 
             try:
                 start = time.monotonic()

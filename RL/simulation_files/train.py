@@ -316,7 +316,7 @@ def main():
                         reached = result.goal_reached
                         outcome = "GOAL" if reached else ("TIMEOUT" if timed_out else "COLLISION")
                         print(f"[pass {pass_idx+1}] {world.name} ep {ep+1}/{EPISODES_PER_WORLD}: "
-                              f"{outcome} | ret={ep_return:.1f} | steps={ep_steps} | time_elapsed={node.now()-ep_start} total={total_steps}")
+                              f"{outcome} | ret={ep_return:.1f} | steps={ep_steps} | time_elapsed={node.now()-ep_start} total={total_steps} | buffer_size={len(buffer)}")
                 finally:
                     node.stop_robot()
                     gaz.close_world(proc)

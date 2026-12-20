@@ -78,6 +78,7 @@
       <max_step_size>0.001</max_step_size>
       <real_time_factor>1</real_time_factor>
       <!-- 0 = run as fast as CPU allows for RL training; set to 1000 for 1x real-time -->
+      <!-- Set to 1000 as simulation steps need to take time -->
       <real_time_update_rate>1000</real_time_update_rate>
     </physics>
     <scene>

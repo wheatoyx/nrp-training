@@ -39,7 +39,7 @@ SPAWN_YAW_JITTER = 0.15
 # Waypoint & demonstration settings
 WAYPOINT_RADIUS = 0.12
 TEACHER_NOISE_STD = 0.05   # Gaussian noise std added to teacher actions
-BC_WEIGHT = 1.5            # BC MSE loss weight in TD3+BC
+BC_WEIGHT = 0            # BC MSE loss weight in TD3+BC
 USE_MIRROR_AUG = True      # store left-right mirrored transitions
 
 # Separate checkpoint: never overwrite your original TD3 checkpoint.
