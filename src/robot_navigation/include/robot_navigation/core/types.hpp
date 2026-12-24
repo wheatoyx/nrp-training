@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cstddef>
+#include <fftw3.h>
 
 namespace robot_navigation
 {
@@ -13,6 +14,7 @@ constexpr std::size_t MAX_NEIGHBORS = 4;
 
 constexpr std::size_t FFT_COMPONENTS = 10;
 constexpr std::size_t MAX_LIDAR_SAMPLES = 360;
+constexpr std::size_t NUM_ANGULAR_BINS = 360;
 
 struct Pose2D
 {
@@ -29,21 +31,18 @@ struct FFTFingerprint
 
 struct LidarScan
 {
-    std::array<float, MAX_LIDAR_SAMPLES> ranges{};
+    std::array<float, MAX_LIDAR_SAMPLES> ranges;
+    std::array<float, MAX_LIDAR_SAMPLES> angles;
 
     std::size_t sample_count = 0;
-
-    float angle_min = 0.0f;
-    float angle_increment = 0.0f;
 };
 
 struct ProcessedScan
 {
-    std::array<float, MAX_LIDAR_SAMPLES> ranges{};
+    std::array<float, NUM_ANGULAR_BINS> ranges{}; // index 0 is 0 degrees, 
+    std::array<bool, NUM_ANGLE_BINS> valid{};
 
     std::size_t sample_count = 0;
-
-    FFTFingerprint fingerprint{};
 };
 
 enum class PlaceType

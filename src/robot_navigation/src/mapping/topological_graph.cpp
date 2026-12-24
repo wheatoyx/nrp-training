@@ -10,6 +10,7 @@ namespace robot_navigation
 		nodes[next_id].id = next_id;
 		nodes[next_id].x = observation.pose.x;
 		nodes[next_id].y = observation.pose.y;
+		nodes[next_id].yaw = observation.pose.yaw;
 		nodes[next_id].type = observation.type;
 		nodes[next_id].fingerprint = observation.fingerprint;
 		node_count++;

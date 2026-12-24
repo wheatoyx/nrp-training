@@ -10,7 +10,8 @@ struct Node
 
     float x = 0.0f;
     float y = 0.0f;
-
+    float yaw = 0.0f;
+    
     PlaceType type = PlaceType::UNKNOWN;
 
     FFTFingerprint fingerprint{};

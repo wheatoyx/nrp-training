@@ -1,4 +1,3 @@
-
 #pragma once
 
 #include "robot_navigation/core/types.hpp"
@@ -14,11 +13,17 @@ public:
         ProcessedScan& output
     ) const;
 
-private:
     bool computeFingerprint(
         const ProcessedScan& scan,
         FFTFingerprint& fingerprint
     ) const;
+
+private:
+	void interpolateAngles(
+		std::size_t start_ind, 
+		std::size_t end_ind, 
+		ProcessedScan& output
+	) const;
 };
 
 }
