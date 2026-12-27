@@ -57,6 +57,17 @@ namespace robot_navigation {
 		return true;
 	}
 	
+	void ScanProcessor::interpolateAngles(const std::size_t start_ind, const std::size_t end_ind, const int length, ProcessedScan& output) const {
+		const float increments = (output.ranges[end_ind] - output.ranges[start_ind]) / static_cast<float>(length+1);
+		const float start_range = output.ranges[start_ind];
+		for (int i = 1; i<=length; i++) {
+			int ind = (start_ind + i) % 360;
+			output.ranges[ind] = start_range + increments*i;
+			output.valid[ind] = true;
+		}
+		return;
+	}
+	
 	bool ScanProcessor::computeFingerprint(const ProcessedScan& scan, FFTFingerprint& fingerprint) const {
 		constexpr int FFT_SIZE = 360;
 
@@ -106,16 +117,5 @@ namespace robot_navigation {
 		fftwf_free(output);
 
 		return true;
-	}
-	
-	void ScanProcessor::interpolateAngles(const std::size_t start_ind, const std::size_t end_ind, const int length, ProcessedScan& output) const {
-		const float increments = (output.ranges[end_ind] - output.ranges[start_ind]) / static_cast<float>(length+1);
-		const float start_range = output.ranges[start_ind];
-		for (int i = 1; i<=length; i++) {
-			int ind = (start_ind + i) % 360;
-			output.ranges[ind] = start_range + increments*i;
-			output.valid[ind] = true;
-		}
-		return;
 	}
 }

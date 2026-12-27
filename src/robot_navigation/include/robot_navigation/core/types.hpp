@@ -8,13 +8,18 @@
 namespace robot_navigation
 {
 
-constexpr std::size_t MAX_NODES = 100;
+constexpr std::size_t MAX_NODES = 500;
 constexpr std::size_t MAX_EDGES = 200;
 constexpr std::size_t MAX_NEIGHBORS = 4;
 
 constexpr std::size_t FFT_COMPONENTS = 10;
 constexpr std::size_t MAX_LIDAR_SAMPLES = 360;
 constexpr std::size_t NUM_ANGULAR_BINS = 360;
+constexpr std::size_t MAX_FRONTIERS = 20;
+
+constexpr std::float alpha = 0.6f;
+constexpr std::float beta = 0.45f; // more incentive to remain where you are
+constexpr std::float gamma = 0.15f;
 
 struct Pose2D
 {
@@ -49,9 +54,8 @@ enum class PlaceType
 {
     UNKNOWN,
     JUNCTION,
-    INTERSECTION,
     DEAD_END,
-    OPEN_AREA
+    CORRIDOR
 };
 
 struct PlaceObservation
@@ -61,6 +65,16 @@ struct PlaceObservation
     PlaceType type = PlaceType::UNKNOWN;
 
     FFTFingerprint fingerprint{};
+};
+
+struct Frontier {
+    Pose2D start;
+    Pose2D end;
+};
+
+struct FrontierArray {
+    std::array<Frontier, MAX_FRONTIERS> frontiers{};
+    std::size_t count = 0;
 };
 
 struct PlannedPath

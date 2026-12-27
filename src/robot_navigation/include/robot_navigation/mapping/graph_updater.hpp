@@ -20,7 +20,7 @@ public:
         const PlaceObservation& observation
     ) const;
     
-    bool correctRobotPose(
+    bool correctRobotPose( // implement LM algorithm which is a cancer to understand
 		const TopologicalGraph& graph,
 		int matched_node_id,
 		Pose2D& robot_pose

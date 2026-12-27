@@ -8,13 +8,7 @@ struct Node
 {
     int id = -1;
 
-    float x = 0.0f;
-    float y = 0.0f;
-    float yaw = 0.0f;
-    
-    PlaceType type = PlaceType::UNKNOWN;
-
-    FFTFingerprint fingerprint{};
+    PlaceObservation node_info;
 
     std::array<int, MAX_NEIGHBORS> neighbors = [] {
 		std::array<int, MAX_NEIGHBORS> arr{};
@@ -27,6 +21,7 @@ struct Node
     
     std::array<bool, 4> unexplored_directions{};
 	std::size_t unexplored_count = 0;
+	float frontier_distance = 0.0f;
 };
 
 class TopologicalGraph

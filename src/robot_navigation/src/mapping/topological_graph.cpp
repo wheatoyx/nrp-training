@@ -2,17 +2,18 @@
 
 namespace robot_navigation 
 {
-	int TopologicalGraph::addNode(const PlaceObservation& observation) {
+	int TopologicalGraph::addNode(const PlaceObservation& observation, float frontier_distance) {
 		if (node_count >= MAX_NODES) return -1;
 		
 		int next_id = static_cast<int>(node_count);
 		
 		nodes[next_id].id = next_id;
-		nodes[next_id].x = observation.pose.x;
-		nodes[next_id].y = observation.pose.y;
-		nodes[next_id].yaw = observation.pose.yaw;
-		nodes[next_id].type = observation.type;
-		nodes[next_id].fingerprint = observation.fingerprint;
+		nodes[next_id].node_info.pose.x = observation.pose.x;
+		nodes[next_id].node_info.pose.y = observation.pose.y;
+		nodes[next_id].node_info.pose.yaw = observation.pose.yaw;
+		nodes[next_id].node_info.type = observation.type;
+		nodes[next_id].node_info.fingerprint = observation.fingerprint;
+		nodes[next_id].frontier_distance = frontier_distance;
 		node_count++;
 		
 		return next_id;
