@@ -9,11 +9,6 @@ namespace robot_navigation
 class GraphUpdater
 {
 public:
-    int findMatchingNode(
-        const TopologicalGraph& graph,
-        const PlaceObservation& observation
-    ) const;
-
     bool updateNode(
         TopologicalGraph& graph,
         int node_id,
@@ -27,11 +22,6 @@ public:
 	) const;
 
 private:
-    float calculateFingerprintDifference(
-        const FFTFingerprint& first,
-        const FFTFingerprint& second
-    ) const;
-
 };
 
 }

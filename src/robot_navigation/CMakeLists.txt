@@ -27,14 +27,18 @@ ament_target_dependencies(rl_navigation_node
 
 # Topological navigation
 add_executable(topological_navigation_node
+    src/core/current_state.cpp
     src/ros/topological_main.cpp
     src/navigation/topological_navigation_node.cpp
+    src/navigation/topological_navigation_manager.cpp
     src/perception/scan_processor.cpp
     src/perception/place_detector.cpp
     src/mapping/topological_graph.cpp
-    src/mapping/graph_builder.cpp
     src/mapping/graph_updater.cpp
     src/planning/graph_planner.cpp
+    src/localisation/disjoint_set.cpp
+    src/localisation/loop_recogniser.cpp
+    src/localisation/odometry_corrector.cpp
 )
 
 ament_target_dependencies(topological_navigation_node

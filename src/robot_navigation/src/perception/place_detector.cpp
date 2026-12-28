@@ -19,6 +19,10 @@ namespace robot_navigation {
 		return place;
 	}
 	
+	int unexplored_spaces(const ProcessedScan& scan) const {
+		
+	}
+	
 	// idea for unexplored spaces function:
 	// so like you first need store your prev_nodes angles to ensure they will not intersect (yayy more to include... 
 	// so each node keep track of the frontier they were responsible for, for unmarked nodes. 

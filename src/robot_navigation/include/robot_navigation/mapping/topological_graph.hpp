@@ -42,6 +42,7 @@ public:
 
     std::size_t getNodeCount() const;
     std::size_t getEdgeCount() const;
+    std::array<int, MAX_NODES> last_visit{}; // stores the node that last visited it
 
 private:
     std::array<Node, MAX_NODES> nodes{};
