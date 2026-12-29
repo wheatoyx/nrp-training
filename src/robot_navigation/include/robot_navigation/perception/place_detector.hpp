@@ -19,8 +19,7 @@ public:
 
 private:
     PlaceType classifyPlace(const int open_spaces) const;
-    
-    int unexplored_spaces(const ProcessedScan& scan) const;
+
 };
 
 }

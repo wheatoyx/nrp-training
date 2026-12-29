@@ -18,7 +18,6 @@ struct Node
     std::array<float, MAX_NEIGHBORS> costs{};
 
     std::size_t neighbor_count = 0;
-    
     std::array<bool, 4> unexplored_directions{};
 	std::size_t unexplored_count = 0;
 	float frontier_distance = 0.0f;
@@ -42,6 +41,8 @@ public:
 
     std::size_t getNodeCount() const;
     std::size_t getEdgeCount() const;
+    
+    bool correctNodePose(int matched_node_id, Pose2D& robot_pose);
     std::array<int, MAX_NODES> last_visit{}; // stores the node that last visited it
 
 private:

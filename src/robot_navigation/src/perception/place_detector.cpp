@@ -2,7 +2,7 @@
 #include "robot_navigation/perception/scan_processor.hpp"
 
 namespace robot_navigation {
-	bool PlaceDetector::detect(const ProcessedScan& scan, const Pose2D& robot_pose, PlaceObservation& observation) const {x
+	bool PlaceDetector::detect(const ProcessedScan& scan, const Pose2D& robot_pose, PlaceObservation& observation) const {
 		observation.pose = robot_pose;
 		bool success = ScanProcessor::computeFingerprint(scan, observation.fingerprint);
 		observation.type = classifyPlace(scan);

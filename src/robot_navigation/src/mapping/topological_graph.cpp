@@ -73,4 +73,8 @@ namespace robot_navigation
     std::size_t TopologicalGraph::getEdgeCount() const {
 		return edge_count;
     }
+    
+    bool correctNodePose(int matched_node_id, Pose2D& new_node_pose) {
+		nodes[matched_node_id].pose = new_node_pose;
+	}
 }
